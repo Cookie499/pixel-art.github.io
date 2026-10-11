@@ -833,82 +833,10 @@
   }
   function projectJson(){return JSON.stringify({format:'pixel-atelier',version:2,size:SIZE,minDeltaE:state.minDeltaE,maxColors:state.maxColors,minColorPixels:state.minColorPixels,backgroundColorId:state.backgroundColorId,backgroundVisible:state.backgroundVisible,palette:state.palette,pixels:state.pixels},null,2)}
   function openData(mode){$('#projectData').value=mode==='export'?projectJson():'';$('#applyProjectData').style.display=mode==='export'?'none':'';$('#copyProjectData').style.display=mode==='export'?'':'none';$('#dataDialog').showModal()}
-  function applyProjectData(){try{const data=JSON.parse($('#projectData').value);if(data.format!=='pixel-atelier'||data.version!==2||data.size!==SIZE||!Array.isArray(data.pixels)||data.pixels.length!==SIZE*SIZE||!Array.isArray(data.palette)||data.palette.length>MAX_COLORS)throw new Error('项目格式、版本或尺寸不正确');if(data.palette.length>state.maxColors)throw new Error(`项目包含 ${data.palette.length} 种颜色，超过当前颜色数量上限 ${state.maxColors}`);const ids=new Set(),palette=data.palette.map((entry,i)=>{if(!entry||!['string','number'].includes(typeof entry.id))throw new Error(`调色板第 ${i+1} 项缺少有效 ID`);const id=String(entry.id);if(!id||ids.has(id))throw new Error(`调色板第 ${i+1} 项 ID 重复或为空`);const rgb=typeof entry.color==='string'?hexToRgb(entry.color):null;if(!rgb)throw new Error(`调色板第 ${i+1} 项颜色无效`);ids.add(id);return {id,color:rgbToHex(rgb.r,rgb.g,rgb.b)}}),pixels=data.pixels.map((id,i)=>{if(id===null)return null;const normalized=String(id);if(!ids.has(normalized))throw new Error(`第 ${i+1} 个像素引用了不存在的颜色`);return normalized}),minDeltaE=Number.isFinite(+data.minDeltaE)&&+data.minDeltaE>=MIN_DELTA_E?+data.minDeltaE:DEFAULT_MIN_DELTA_E;beginAction('导入项目数据');state.palette=palette;state.pixels=pixels;lastPenEnd=null;sortPalettePerceptually();state.currentId=state.palette[0]?.id||null;state.minDeltaE=minDeltaE;state.maxColors=normalizeMaxColors(data.maxColors,state.palette.length);if(data.minColorPixels!==undefined)state.minColorPixels=normalizeMinColorPixels(data.minColorPixels);state.backgroundColorId=ids.has(data.backgroundColorId)?String(data.backgroundColorId):(data.backgroundColor&&palette.find(entry=>entry.color===String(data.backgroundColor).toLowerCase())?.id||null);state.backgroundVisible=data.backgroundVisible!==false;selection.clear();commitAction();renderAll();syncColorEditorSelection();$('#dataDialog').close();const shortCount=shortColorEntries().length;toast(shortCount?`项目导入成功；有 ${shortCount} 种颜色不足 ${state.minColorPixels} 格，可点调色板旁的「整理」合并`:'项目导入成功')}catch(e){toast(e instanceof Error?e.message:'项目数据无效')}}
+  function applyProjectData(){try{const data=JSON.parse($('#projectData').value);if(data.format!=='pixel-atelier'||data.version!==2||data.size!==SIZE||!Array.isArray(data.pixels)||data.pixels.length!==SIZE*SIZE||!Array.isArray(data.palette)||data.palette.length>MAX_COLORS)throw new Error('项目格式、版本或尺寸不正确');if(data.palette.length>state.maxColors)throw new Error(`内容包含 ${data.palette.length} 种颜色，超过当前颜色数量上限 ${state.maxColors}`);const ids=new Set(),palette=data.palette.map((entry,i)=>{if(!entry||!['string','number'].includes(typeof entry.id))throw new Error(`调色板第 ${i+1} 项缺少有效 ID`);const id=String(entry.id);if(!id||ids.has(id))throw new Error(`调色板第 ${i+1} 项 ID 重复或为空`);const rgb=typeof entry.color==='string'?hexToRgb(entry.color):null;if(!rgb)throw new Error(`调色板第 ${i+1} 项颜色无效`);ids.add(id);return {id,color:rgbToHex(rgb.r,rgb.g,rgb.b)}}),pixels=data.pixels.map((id,i)=>{if(id===null)return null;const normalized=String(id);if(!ids.has(normalized))throw new Error(`第 ${i+1} 个像素引用了不存在的颜色`);return normalized}),minDeltaE=Number.isFinite(+data.minDeltaE)&&+data.minDeltaE>=MIN_DELTA_E?+data.minDeltaE:DEFAULT_MIN_DELTA_E;beginAction('从文本导入');state.palette=palette;state.pixels=pixels;lastPenEnd=null;sortPalettePerceptually();state.currentId=state.palette[0]?.id||null;state.minDeltaE=minDeltaE;state.maxColors=normalizeMaxColors(data.maxColors,state.palette.length);if(data.minColorPixels!==undefined)state.minColorPixels=normalizeMinColorPixels(data.minColorPixels);state.backgroundColorId=ids.has(data.backgroundColorId)?String(data.backgroundColorId):(data.backgroundColor&&palette.find(entry=>entry.color===String(data.backgroundColor).toLowerCase())?.id||null);state.backgroundVisible=data.backgroundVisible!==false;selection.clear();commitAction();renderAll();syncColorEditorSelection();$('#dataDialog').close();const shortCount=shortColorEntries().length;toast(shortCount?`导入成功；有 ${shortCount} 种颜色不足 ${state.minColorPixels} 格，可点调色板旁的「整理」合并`:'导入成功');return true}catch(e){toast(e instanceof Error?e.message:'数据无效');return false}}
 
-  // ---------------- 从文本导入（优先解析「导出文本」的纯文本，兼容旧插件 floor_patterns 配置） ----------------
+  // ---------------- 从文本导入（自动识别「导出文本」的纯文本与项目数据 JSON） ----------------
   let configState=null,configPreviewTimer=null;
-  function yamlQuoteClosed(value){
-    const s=value.trim();
-    if(s.length>=2&&(s[0]==='"'||s[0]==="'"))return s.endsWith(s[0]);
-    return true;
-  }
-  function unquoteYamlValue(value){
-    const s=value.trim();
-    if(s.length>=2&&s[0]==='"'&&s.endsWith('"'))return s.slice(1,-1).replace(/\\"/g,'"').replace(/\\\\/g,'\\');
-    if(s.length>=2&&s[0]==="'"&&s.endsWith("'"))return s.slice(1,-1).replace(/''/g,"'");
-    return s;
-  }
-  function parseFloorPatternConfig(text){
-    if(typeof text!=='string'||!text.trim())throw new Error('内容为空，请先粘贴配置');
-    const lines=text.split(/\r?\n/),items=[];let current=null;
-    const finishItem=()=>{if(current&&(current.keys.has('colors')||current.keys.has('pattern')))items.push(current);current=null};
-    const keyMatch=line=>/^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(line);
-    for(const line of lines){
-      const t=line.trim();
-      if(!t||t.startsWith('#'))continue;
-      if(/^-\s+/.test(t)){
-        finishItem();current={keys:new Map()};
-        const rest=t.replace(/^-\s+/,''),rm=keyMatch(rest);
-        if(rm)current.keys.set(rm[1],rm[2].trim());
-        continue;
-      }
-      if(!current)current={keys:new Map()};
-      const m=keyMatch(t);
-      if(m){current.keys.set(m[1],m[2].trim());continue}
-      const pat=current.keys.get('pattern');
-      if(typeof pat==='string'&&!yamlQuoteClosed(pat))current.keys.set('pattern',pat+'\n'+t);
-    }
-    finishItem();
-    if(!items.length)throw new Error('没有找到配置项（需要 colors 与 pattern 字段）');
-    return items.map(raw=>{
-      const colorsRaw=raw.keys.get('colors');
-      if(colorsRaw===undefined||colorsRaw==='')throw new Error('缺少 colors 字段');
-      const colors=[];
-      for(const m of colorsRaw.matchAll(/#[0-9a-fA-F]{6}/g))colors.push(m[0].toLowerCase());
-      if(!colors.length)throw new Error('colors 中没有有效的 HEX 颜色（例如 "#f3cc25"）');
-      let pattern=raw.keys.get('pattern');
-      if(pattern===undefined)throw new Error('缺少 pattern 字段');
-      pattern=unquoteYamlValue(pattern).replace(/\s+/g,'');
-      if(!/^[_0-9a-zA-Z]+$/.test(pattern))throw new Error('pattern 包含不支持的字符（只允许 _、数字 0–9 和字母 a–z、A–Z）');
-      return {name:unquoteYamlValue(raw.keys.get('name')||''),colors,pattern};
-    });
-  }
-  function decodeFloorPattern(item){
-    const colors=item.colors;
-    if(colors.length>state.maxColors)throw new Error(`颜色数量 ${colors.length} 超过调色板上限 ${state.maxColors}`);
-    const p=item.pattern,rows=[];let offset=0;
-    if(p.length===SIZE*SIZE){for(let y=0;y<SIZE;y++){rows.push(p.slice(offset,offset+SIZE));offset+=SIZE}}
-    else if(p.length===SIZE*SIZE+SIZE-1){
-      for(let y=0;y<SIZE;y++){
-        if(y<SIZE-1&&p[offset+SIZE]!=='_')throw new Error(`pattern 第 ${y+1} 行与下一行之间缺少 '_' 分隔符`);
-        rows.push(p.slice(offset,offset+SIZE));offset+=SIZE+1;
-      }
-    }else throw new Error(`pattern 长度应为 ${SIZE*SIZE}（无分隔符）或 ${SIZE*SIZE+SIZE-1}（行间 '_' 分隔），实际为 ${p.length}`);
-    const palette=colors.map(color=>({id:uid(),color})),pixels=Array(SIZE*SIZE).fill(null);
-    for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
-      const ch=rows[y][x];
-      if(ch==='_')continue;
-      let idx;
-      if(ch>='1'&&ch<='9')idx=ch.charCodeAt(0)-49;
-      else if(ch>='a'&&ch<='z')idx=ch.charCodeAt(0)-97+9;
-      else if(ch>='A'&&ch<='Z')idx=ch.charCodeAt(0)-65+9;
-      else throw new Error(`pattern 包含无效字符 '${ch}'`);
-      if(idx>=colors.length)throw new Error(`pattern 字符 '${ch}' 引用了不存在的颜色（colors 只有 ${colors.length} 个）`);
-      pixels[indexOf(x,y)]=palette[idx].id;
-    }
-    const small=enforceMinColorPixels(palette,pixels,state.minColorPixels);
-    return {name:item.name,colors,palette:small.palette,pixels:small.pixels,opaque:pixels.filter(Boolean).length,smallMerged:small.mergedCount,smallFallback:small.fallback};
-  }
   function drawConfigPreview(item){
     const c=$('#configPreview');if(!c)return;const ctx=c.getContext('2d'),scale=c.width/SIZE;ctx.clearRect(0,0,c.width,c.height);
     if(!item)return;
@@ -950,8 +878,9 @@
     const small=enforceMinColorPixels(palette,pixels,state.minColorPixels);
     return {name:'',colors:palette.map(entry=>entry.color),palette:small.palette,pixels:small.pixels,opaque:pixels.filter(Boolean).length,smallMerged:small.mergedCount,smallFallback:small.fallback,backgroundColor,format:'text'};
   }
-  // 纯文本导出的文本只由 base64 字符组成；用这个特征与旧的 floor_patterns 配置区分
+  // 纯文本导出的文本只由 base64 字符组成；项目数据是 JSON 对象，用开头字符区分
   const looksLikePlainTextExport=text=>{const clean=String(text).trim();return clean.length>=40&&/^[A-Za-z0-9+/=\s]+$/.test(clean)};
+  const looksLikeProjectData=text=>String(text).trim().startsWith('{');
   function updateConfigImport(){
     clearTimeout(configPreviewTimer);
     configPreviewTimer=setTimeout(async()=>{
@@ -959,18 +888,20 @@
       let previewItem=null;
       try{
         const source=$('#configText').value;
-        if(looksLikePlainTextExport(source)){
+        if(looksLikeProjectData(source)){
+          const data=JSON.parse(source);
+          if(data?.format!=='pixel-atelier'||data?.version!==2)throw new Error('无法识别粘贴的内容');
+          if(data.size!==SIZE||!Array.isArray(data.pixels)||data.pixels.length!==SIZE*SIZE||!Array.isArray(data.palette)||data.palette.length>MAX_COLORS)throw new Error('内容的尺寸或结构与画布不符');
+          configState={kind:'project',text:source};
+          previewItem={palette:data.palette,pixels:data.pixels};
+          confirm.disabled=false;errBox.hidden=true;
+          status.textContent=`可导入：${data.palette.length} 色 · ${data.pixels.filter(Boolean).length} 个不透明像素`;
+        }else if(looksLikePlainTextExport(source)){
           previewItem=await decodePlainTextExport(source);
           configState={kind:'text',item:previewItem};
           confirm.disabled=false;errBox.hidden=true;
-          status.textContent=`可导入（纯文本）：${previewItem.palette.length} 色 · ${previewItem.opaque} 个不透明像素${previewItem.backgroundColor?` · 背景色 ${previewItem.backgroundColor.toUpperCase()}`:''}${previewItem.smallMerged?` · 已合并 ${previewItem.smallMerged} 种颜色`:''}`;
-        }else{
-          const items=parseFloorPatternConfig(source);
-          if(!items.length)throw new Error('没有找到配置项');
-          configState={kind:'config',items};previewItem=decodeFloorPattern(items[0]);
-          confirm.disabled=false;errBox.hidden=true;
-          status.textContent=`可导入（floor_patterns）：${previewItem.name?`「${previewItem.name}」 · `:''}${previewItem.palette.length} 色 · ${previewItem.opaque} 个不透明像素${previewItem.smallMerged?` · 已合并 ${previewItem.smallMerged} 种颜色`:''}${items.length>1?` · 共 ${items.length} 个图案，将导入第 1 个`:''}`;
-        }
+          status.textContent=`可导入：${previewItem.palette.length} 色 · ${previewItem.opaque} 个不透明像素${previewItem.backgroundColor?` · 背景色 ${previewItem.backgroundColor.toUpperCase()}`:''}${previewItem.smallMerged?` · 已合并 ${previewItem.smallMerged} 种颜色`:''}`;
+        }else throw new Error('无法识别粘贴的内容');
       }catch(error){
         configState=null;confirm.disabled=true;errBox.hidden=false;errBox.textContent=error instanceof Error?error.message:String(error);status.textContent='';
       }
@@ -978,20 +909,26 @@
     },160);
   }
   function openConfigImport(){
-    configState=null;$('#configText').value='';$('#configError').hidden=true;$('#configStatus').textContent='粘贴「导出文本」的纯文本或 floor_patterns 配置后自动预览';$('#confirmConfigImport').disabled=true;drawConfigPreview(null);dom.configDialog.showModal();requestAnimationFrame(()=>$('#configText').focus());
+    configState=null;$('#configText').value='';$('#configError').hidden=true;$('#configStatus').textContent='粘贴文本后自动预览';$('#confirmConfigImport').disabled=true;drawConfigPreview(null);dom.configDialog.showModal();requestAnimationFrame(()=>$('#configText').focus());
   }
   async function confirmConfigImport(){
     if(!configState)return;
     try{
-      const item=configState.kind==='text'?configState.item:decodeFloorPattern(configState.items[0]);
+      if(configState.kind==='project'){
+        // 项目数据：交给项目数据导入逻辑处理（这里只是把粘贴的文本交给它，再关掉本弹窗）
+        $('#projectData').value=configState.text;
+        if(applyProjectData())dom.configDialog.close();
+        return;
+      }
+      const item=configState.item;
       const closePairs=[],finalColors=item.palette.map(entry=>entry.color);
       for(let i=0;i<finalColors.length;i++)for(let j=i+1;j<finalColors.length;j++){
         const d=deltaE00(colorLab(finalColors[i]),colorLab(finalColors[j]));
         if(d<state.minDeltaE)closePairs.push(`${finalColors[i]} 与 ${finalColors[j]}（色差 ${d.toFixed(2)}）`);
       }
       const label='从文本导入';
-      beginAction(label);state.palette=item.palette;state.pixels=item.pixels;lastPenEnd=null;sortPalettePerceptually();state.currentId=state.palette[0]?.id||null;if(item.backgroundColor){const match=state.palette.find(entry=>entry.color===String(item.backgroundColor).toLowerCase());state.backgroundColorId=match?match.id:null;if(state.backgroundColorId)state.backgroundVisible=true}else if(configState.kind==='text')state.backgroundColorId=null;if(state.backgroundColorId&&!state.palette.some(entry=>entry.id===state.backgroundColorId))state.backgroundColorId=null;selection.clear();commitAction();renderAll();syncColorEditorSelection();dom.configDialog.close();
-      toast(`${configState.kind==='text'?'已从文本导入':'已从文本导入（floor_patterns 配置）'}${item.name?`「${item.name}」`:''}：${item.palette.length} 色 · ${item.opaque} 个不透明像素${item.backgroundColor?` · 背景色 ${item.backgroundColor.toUpperCase()}`:''}${closePairs.length?`；注意：${closePairs.join('、')} 低于当前最小色差 ${state.minDeltaE}`:''}${item.smallMerged?`；已合并 ${item.smallMerged} 种格数不足的颜色`:''}`);
+      beginAction(label);state.palette=item.palette;state.pixels=item.pixels;lastPenEnd=null;sortPalettePerceptually();state.currentId=state.palette[0]?.id||null;if(item.backgroundColor){const match=state.palette.find(entry=>entry.color===String(item.backgroundColor).toLowerCase());state.backgroundColorId=match?match.id:null;if(state.backgroundColorId)state.backgroundVisible=true}else state.backgroundColorId=null;if(state.backgroundColorId&&!state.palette.some(entry=>entry.id===state.backgroundColorId))state.backgroundColorId=null;selection.clear();commitAction();renderAll();syncColorEditorSelection();dom.configDialog.close();
+      toast(`已从文本导入${item.name?`「${item.name}」`:''}：${item.palette.length} 色 · ${item.opaque} 个不透明像素${item.backgroundColor?` · 背景色 ${item.backgroundColor.toUpperCase()}`:''}${closePairs.length?`；注意：${closePairs.join('、')} 低于当前最小色差 ${state.minDeltaE}`:''}${item.smallMerged?`；已合并 ${item.smallMerged} 种格数不足的颜色`:''}`);
     }catch(error){toast(error instanceof Error?error.message:'文本内容无效，请检查格式')}
   }
 
