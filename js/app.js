@@ -806,7 +806,7 @@
       const area=$('#exportTextData'),colors=state.palette.slice(0,16).length;
       const filled=backgroundHex()?`背景色 ${backgroundHex().toUpperCase()}`:'未设置背景色';
       area.value=text;
-      $('#exportTextHint').textContent=`${SIZE}×${SIZE} 像素 · 调色板 ${colors} 色 · ${filled} · 共 ${text.length} 个字符。用「从文本导入」打开，透明像素会变为背景色。完整备份请用「复制项目数据」。`;
+      $('#exportTextHint').textContent=`${SIZE}×${SIZE} 像素 · 调色板 ${colors} 色 · ${filled} · 共 ${text.length} 个字符。用「从文本导入」打开，透明像素会变为背景色。`;
       dom.textDialog.showModal();
       requestAnimationFrame(()=>{area.focus();area.setSelectionRange(0,text.length)});
       toast(await writeClipboard(text,area)?'纯文本已生成并复制到剪贴板':'纯文本已生成，请点「复制」或手动复制');
